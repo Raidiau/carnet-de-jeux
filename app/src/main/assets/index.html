@@ -181,16 +181,16 @@ async function sync(){
       else if(neuf)g.min=o.playtime_forever||0;
     }
     prog=[0,aLire.length];etatSync();
-    let prive=false,rate=0;
+    let lus=0,refus=0,rate=0;
     const travail=async()=>{
       for(let x;(x=aLire.shift());){
         const [g,min,last]=x,avant=g.ach,vieux=g.min||0;
-        const a=prive?{status:403}:await api("ISteamUserStats/GetPlayerAchievements/v1",{steamid:S.cfg.sid,appid:g.app});
+        const a=await api("ISteamUserStats/GetPlayerAchievements/v1",{steamid:S.cfg.sid,appid:g.app});
         const ps=a.j&&a.j.playerstats;
         let ok=true;
-        if(a.status===200&&ps&&ps.success){g.ach=Array.isArray(ps.achievements)&&ps.achievements.length?lireSucces(ps.achievements):null}
+        if(a.status===200&&ps&&ps.success){lus++;g.ach=Array.isArray(ps.achievements)&&ps.achievements.length?lireSucces(ps.achievements):null}
         else if(a.status===400||(a.status===200&&ps)){/* jeu sans succes */}
-        else{ok=false;if(a.status===403)prive=true;else rate++}
+        else{ok=false;if(a.status===403)refus++;else rate++}
         g.last=last;g.min=min;
         if(!g.ok){if(!g.fixe)calculer(g);else if(min>vieux)ajouterDelta(g,min-vieux,avant)}
         else if(min>vieux)ajouterDelta(g,min-vieux,avant);
@@ -199,8 +199,9 @@ async function sync(){
         prog[0]++;if(prog[0]%5===0)etatSync();
       }};
     await Promise.all([travail(),travail(),travail(),travail()]);
-    S.sync=Date.now();
-    if(prive)errSync="Steam cache tes succès. Mets « Détails des jeux » en public dans la confidentialité de ton profil, puis synchronise.";
+    S.sync=Date.now();S.refus=refus;
+    /* un refus isole ne concerne que ce jeu ; le profil est ferme si rien ne passe */
+    if(refus>2&&!lus&&!Object.values(S.games).some(g=>g.ach))errSync="Steam cache tes succès. Mets « Détails des jeux » en public dans la confidentialité de ton profil, puis synchronise.";
     else if(rate)errSync=pl(rate,"jeu n’a pas pu être lu","jeux n’ont pas pu être lus")+". Ils seront relus à la prochaine synchronisation.";
   }catch(e){errSync=e.message}
   enSync=false;prog=null;ecrire();
@@ -435,7 +436,7 @@ function etatSync(){
   if(onglet!=="journal"){e&&e.remove();return}
   const n=enSync?h("div",{class:"etat",id:"etat"},h("span",{},prog[1]?"Lecture des succès : "+prog[0]+" sur "+prog[1]:"Connexion à Steam…"),prog[1]?h("progress",{value:prog[0],max:prog[1],"aria-label":"Avancement"}):null)
     :errSync||illisible?h("div",{class:"etat",id:"etat"},h("span",{},illisible?"Ton carnet n’a pas pu être lu. Restaure une sauvegarde depuis Réglages.":errSync),S.cfg.key&&!illisible?h("button",{class:"btn2",onclick:sync},"Réessayer"):null)
-    :S.sync?h("div",{class:"etat",id:"etat"},h("span",{},"Steam lu le "+new Date(S.sync).toLocaleString("fr-FR",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})),h("button",{class:"btn2",onclick:sync},"Actualiser")):null;
+    :S.sync?h("div",{class:"etat",id:"etat"},h("span",{},"Steam lu le "+new Date(S.sync).toLocaleString("fr-FR",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(S.refus?". Steam refuse les succès de "+pl(S.refus,"jeu","jeux")+".":"")),h("button",{class:"btn2",onclick:sync},"Actualiser")):null;
   if(e)n?e.replaceWith(n):e.remove();else if(n)v.prepend(n);
 }
 function dessiner(garder){
