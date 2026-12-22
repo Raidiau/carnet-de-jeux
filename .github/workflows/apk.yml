@@ -1,0 +1,40 @@
+name: Fabriquer l'APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Preparer la cle de signature
+        env:
+          CLE: ${{ secrets.CLE_SIGNATURE }}
+        run: |
+          if [ -z "$CLE" ]; then
+            echo "::error::Le secret CLE_SIGNATURE manque. Ajoute-le dans Settings > Secrets and variables > Actions, puis relance."
+            exit 1
+          fi
+          CLE=$(printf '%s' "$CLE" | tr -d '[:space:]')
+          MDP="${CLE%%:*}"
+          echo "::add-mask::$MDP"
+          printf '%s' "${CLE#*:}" | base64 -d > "$RUNNER_TEMP/carnet.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/carnet.jks" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=$MDP" >> "$GITHUB_ENV"
+      - run: gradle --no-daemon :app:assembleRelease
+      - name: Publier l'APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk carnet-de-jeux.apk
+          gh release create "v1.0.${{ github.run_number }}" carnet-de-jeux.apk --target "$GITHUB_SHA" --title "Carnet de jeux 1.0.${{ github.run_number }}" --notes "Telecharge carnet-de-jeux.apk sur ton telephone et ouvre-le."
