@@ -1,10 +1,14 @@
 package fr.carnetdejeux;
 
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.util.AtomicFile;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -32,7 +36,7 @@ public class MainActivity extends Activity {
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
     private WebView web;
     private AtomicFile store;
-    private String pendingExport;
+    private byte[] pendingExport;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -94,7 +98,7 @@ public class MainActivity extends Activity {
         try {
             if (request == EXPORT && pendingExport != null) {
                 try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
-                    out.write(pendingExport.getBytes(StandardCharsets.UTF_8));
+                    out.write(pendingExport);
                 }
                 pendingExport = null;
                 js("__toast('Sauvegarde enregistr\\u00e9e')");
@@ -188,10 +192,43 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Range l'image dans la galerie puis ouvre le partage. Avant Android 10 : simple enregistrement. */
+        @JavascriptInterface
+        public void shareImage(String name, String base64) {
+            byte[] png = Base64.decode(base64, Base64.DEFAULT);
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        pendingExport = png;
+                        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("image/png")
+                                .putExtra(Intent.EXTRA_TITLE, name), EXPORT);
+                        return;
+                    }
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    v.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Carnet de jeux");
+                    Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                    if (uri == null) throw new IOException("galerie indisponible");
+                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        out.write(png);
+                    }
+                    Intent i = new Intent(Intent.ACTION_SEND).setType("image/png")
+                            .putExtra(Intent.EXTRA_STREAM, uri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, "Partager"));
+                } catch (IOException | RuntimeException e) {
+                    js("__toast('L\\u2019image n\\u2019a pas pu \\u00eatre partag\\u00e9e')");
+                }
+            });
+        }
+
         @JavascriptInterface
         public void exportFile(String name, String json) {
             runOnUiThread(() -> {
-                pendingExport = json;
+                pendingExport = json.getBytes(StandardCharsets.UTF_8);
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("application/json")

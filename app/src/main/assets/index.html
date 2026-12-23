@@ -20,7 +20,7 @@ h1{font-size:30px;font-weight:700}
 h2{font-size:20px;font-weight:650;margin:28px 0 10px}
 p{color:var(--doux);max-width:60ch}
 nav{display:flex;background:var(--haut);border-top:1px solid var(--trait)}
-nav button{flex:1;height:58px;color:var(--doux);font-size:14px}
+nav button{flex:1;min-width:0;padding:0;height:58px;color:var(--doux);font-size:14px;white-space:nowrap}
 nav button[aria-current=page]{color:var(--texte);font-weight:650;box-shadow:inset 0 3px var(--or)}
 .annees{display:flex;gap:6px;overflow-x:auto;margin:0 -16px 20px;padding:0 16px;align-items:flex-end;scrollbar-width:none}
 .annees::-webkit-scrollbar{display:none}
@@ -55,6 +55,7 @@ ol li{margin:10px 0}
 .lien{color:var(--or);text-decoration:underline;min-height:0;padding:0;text-align:left}
 .err{color:var(--rouge);margin-top:12px}
 .etat{background:var(--haut);border-radius:8px;padding:12px 14px;margin-bottom:18px;display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:15px}
+.etat.ok{background:none;padding:0;color:var(--doux);font-size:14px}
 .etat progress{width:90px;accent-color:var(--or)}
 #fiche{position:fixed;inset:0;background:var(--fond);overflow-y:auto;padding:12px 16px 40px;z-index:2}
 #fiche .grand{width:100%;max-width:460px;aspect-ratio:460/215;height:auto;border-radius:8px;margin:4px 0 16px;font-size:40px}
@@ -64,6 +65,20 @@ ol li{margin:10px 0}
 .edit{display:grid;grid-template-columns:1fr 1fr 44px;gap:8px;margin-bottom:8px}
 #toast{position:fixed;left:16px;right:16px;bottom:76px;background:var(--texte);color:var(--fond);border-radius:8px;padding:12px 16px;z-index:3}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.outils label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.outils select{flex:1;min-width:0;padding:0 10px;font-size:15px}
+.mois{display:grid;grid-template-columns:repeat(12,1fr);gap:4px;margin:0 0 18px}
+.mois button{padding:0;height:76px;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;font-size:13px;color:var(--doux)}
+.mois i{display:block;background:var(--barre);border-radius:3px 3px 0 0;min-height:2px}
+.mois button[aria-pressed=true]{color:var(--texte);font-weight:700}.mois button[aria-pressed=true] i{background:var(--or)}
+.sous{font-size:14px;margin:0 0 6px}
+.groupe{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:22px 0 8px}.groupe h2{margin:0}
+.pastille{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:10px;background:var(--rouge);color:#2a0f08;font-size:13px;font-weight:700;line-height:20px}
+.succes{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:start;padding:12px 0;border-bottom:1px solid var(--trait)}
+.succes img,.succes .img{width:44px;height:44px;border-radius:6px}
+.alerte{border:1px solid var(--rouge);border-radius:8px;padding:12px 14px;margin-top:14px}
+.alerte p{color:var(--texte);margin-bottom:8px}
+.affiche{display:block;width:100%;max-width:420px;border-radius:8px;margin:0 auto}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -111,7 +126,7 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)ecrire()});
 
 const cent=g=>!!(g.ach&&g.ach.t>0&&g.ach.n>=g.ach.t)||g.st==="cent";
 /* le 100 % compte pour l’annee du dernier succes */
-const centEn=(g,y)=>cent(g)&&(!g.ach||!annee(g.ach.l)||String(annee(g.ach.l))===y||!(annee(g.ach.l) in g.h));
+const centEn=(g,y)=>g.perdu?String(g.perdu.y)===y||y==="tout":y==="tout"?cent(g):cent(g)&&(!g.ach||!annee(g.ach.l)||String(annee(g.ach.l))===y||!(annee(g.ach.l) in g.h));
 const STATUTS={encours:"En cours",fini:"Fini",cent:"100 %",abandon:"Abandonné",afaire:"À faire"};
 function statut(g){
   if(g.st)return g.st;
@@ -139,10 +154,50 @@ function ajouterDelta(g,d,avant){
   for(const y in r)g.h[y]=(g.h[y]||0)+r[y];
 }
 function lireSucces(l){
-  const a={n:0,t:l.length,y:{},ly:{},f:0,l:0};
+  const a={n:0,t:l.length,y:{},ly:{},m:{},f:0,l:0};
   for(const s of l)if(s.achieved){a.n++;const t=s.unlocktime,y=annee(t);
-    if(y){a.y[y]=(a.y[y]||0)+1;a.ly[y]=Math.max(a.ly[y]||0,t);a.f=a.f?Math.min(a.f,t):t;a.l=Math.max(a.l,t)}}
+    if(y){a.y[y]=(a.y[y]||0)+1;(a.m[y]||(a.m[y]=Array(12).fill(0)))[new Date(t*1000).getMonth()]++;a.ly[y]=Math.max(a.ly[y]||0,t);a.f=a.f?Math.min(a.f,t):t;a.l=Math.max(a.l,t)}}
   return a;
+}
+
+/* Un 100 % est perdu quand un jeu complet ne l'est plus a la lecture suivante. */
+function suivre100(g,avant){
+  if(!g.ach)return;
+  if(cent(g)){delete g.perdu;return}
+  if(avant&&avant.t>0&&avant.n>=avant.t)g.perdu={le:Date.now(),y:annee(avant.l)||annee(g.last)||NOW(),plus:Math.max(0,g.ach.t-avant.t)};
+  else if(g.perdu&&avant&&g.ach.t>avant.t){g.perdu.plus+=g.ach.t-avant.t;g.perdu.vu=0;g.perdu.le=Date.now()}
+}
+/* ---------- series ---------- */
+const PETITS=new Set("a an the of is in and to le la les de du des".split(" ")),NUM=/^(\d+|[ivx]+)$/;
+const mots=n=>n.replace(/[™®©'’]/g,"").split(/[\s\-–_]+/).filter(Boolean);
+const net=m=>m.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+function cleBrute(nom){
+  let m=mots(nom);if(m.length>1&&/^(the|a|an)$/i.test(m[0]))m=m.slice(1);
+  let k=[],fort=false;
+  for(let i=0;i<m.length;i++){
+    const w=net(m[i]);if(!w)continue;
+    if(k.length&&NUM.test(w)){fort=k.length===1;break}
+    k.push(w);
+    if(/[:!]$/.test(m[i])){fort=k.length===1;break}
+    if(k.filter(x=>!PETITS.has(x)).length>=2)break;
+  }
+  return{k:k.join(" "),un:k[0]||"",fort};
+}
+function series(l){
+  const b=l.map(g=>({g,...cleBrute(g.name)})),forts=new Set(b.filter(x=>x.fort).map(x=>x.un)),o=new Map();
+  for(const x of b){
+    let k=forts.has(x.un)?x.un:x.k,nom=null;
+    if(/^yakuza|^like a dragon/.test(x.k)){k="yakuza";nom="Yakuza / Like a Dragon"}
+    if(x.g.serie){nom=x.g.serie.trim();k="="+nom.toLowerCase()}
+    if(!o.has(k))o.set(k,{k,nom,l:[]});o.get(k).l.push(x.g);
+  }
+  /* une serie saisie a la main rejoint le groupe automatique du meme nom */
+  for(const [k,v] of [...o])if(k[0]==="="&&o.has(k.slice(1))){v.l.push(...o.get(k.slice(1)).l);o.delete(k.slice(1))}
+  for(const v of o.values())if(!v.nom){
+    let m=mots(v.l[0].name);if(m.length>1&&/^(the|a|an)$/i.test(m[0]))m=m.slice(1);
+    v.nom=m.slice(0,v.k.split(" ").length).join(" ").replace(/[:!,]+$/,"");
+  }
+  return[...o.values()];
 }
 
 /* ---------- synchronisation Steam ---------- */
@@ -171,13 +226,13 @@ async function sync(){
     controler(r.status);
     const l=r.j&&r.j.response&&r.j.response.games;
     if(!l)throw Error("Steam ne montre pas tes jeux. Dans Steam : Profil > Modifier le profil > Confidentialité, mets « Détails des jeux » en public.");
-    const aLire=[];
+    const aLire=[],controle=Date.now()-(S.verif||0)>20*36e5; /* une fois par jour, on relit les jeux a 100 % */
     for(const o of l){
       const id="s"+o.appid,neuf=!S.games[id];
       const g=S.games[id]||(S.games[id]={id,app:o.appid,h:{},min:0});
       g.name=o.name||g.name||"Jeu "+o.appid;g.lib=true;
       const last=o.rtime_last_played>1e9?o.rtime_last_played:0;
-      if(o.playtime_forever>0&&(!g.ok||o.playtime_forever!==g.min||last!==(g.last||0)))aLire.push([g,o.playtime_forever,last]);
+      if(o.playtime_forever>0&&(!g.ok||o.playtime_forever!==g.min||last!==(g.last||0)||(g.ach&&!g.ach.m)||(controle&&g.ach&&(cent(g)||g.perdu))))aLire.push([g,o.playtime_forever,last]);
       else if(neuf)g.min=o.playtime_forever||0;
     }
     prog=[0,aLire.length];etatSync();
@@ -188,7 +243,7 @@ async function sync(){
         const a=await api("ISteamUserStats/GetPlayerAchievements/v1",{steamid:S.cfg.sid,appid:g.app});
         const ps=a.j&&a.j.playerstats;
         let ok=true;
-        if(a.status===200&&ps&&ps.success){lus++;g.ach=Array.isArray(ps.achievements)&&ps.achievements.length?lireSucces(ps.achievements):null}
+        if(a.status===200&&ps&&ps.success){lus++;if(Array.isArray(ps.achievements)&&ps.achievements.length){g.ach=lireSucces(ps.achievements);suivre100(g,avant)}}
         else if(a.status===400||(a.status===200&&ps)){/* jeu sans succes */}
         else{ok=false;if(a.status===403)refus++;else rate++}
         g.last=last;g.min=min;
@@ -199,7 +254,7 @@ async function sync(){
         prog[0]++;if(prog[0]%5===0)etatSync();
       }};
     await Promise.all([travail(),travail(),travail(),travail()]);
-    S.sync=Date.now();S.refus=refus;
+    S.sync=Date.now();S.refus=refus;if(controle&&!rate)S.verif=Date.now();
     /* un refus isole ne concerne que ce jeu ; le profil est ferme si rien ne passe */
     if(refus>2&&!lus&&!Object.values(S.games).some(g=>g.ach))errSync="Steam cache tes succès. Mets « Détails des jeux » en public dans la confidentialité de ton profil, puis synchronise.";
     else if(rate)errSync=pl(rate,"jeu n’a pas pu être lu","jeux n’ont pas pu être lus")+". Ils seront relus à la prochaine synchronisation.";
@@ -226,9 +281,13 @@ async function details(){
 
 /* ---------- affichage ---------- */
 let onglet="journal",anSel=null,tri="recent",ouvert=null;
-const ONGLETS={journal:"Journal",backlog:"Backlog",ajouter:"Ajouter",reglages:"Réglages"};
-const jeux=()=>Object.values(S.games).filter(g=>!g.hide);
-const jeuxDe=y=>jeux().filter(g=>y in g.h);
+const ONGLETS={journal:"Journal",backlog:"Backlog",succes:"Succès",ajouter:"Ajouter",reglages:"Réglages"};
+const DEMO=/\b(demo|démo|playtest|public test|test server)\b/i;
+const masque=g=>g.hide==null?!!(g.app&&g.lib&&DEMO.test(g.name)):g.hide;
+const jeux=()=>Object.values(S.games).filter(g=>!masque(g));
+const jeuxDe=y=>jeux().filter(g=>y==="tout"?Object.keys(g.h).length:y in g.h);
+const mn=(g,y)=>y==="tout"?g.min||0:g.h[y]||0;
+const nomAn=y=>y==="?"?"Sans date":y==="tout"?"Tout":y;
 function image(g,cl){
   const ini=()=>h("div",{class:"img "+(cl||""),"aria-hidden":"true"},(g.name||"?").slice(0,2).toUpperCase());
   const src=/^https:\/\//.test(g.img||"")?g.img:g.app?"https://cdn.cloudflare.steamstatic.com/steam/apps/"+g.app+"/header.jpg":null;
@@ -239,7 +298,8 @@ function image(g,cl){
 function infos(g,y){
   const s=statut(g),r=[];
   if(y&&S.goty[y]===g.id)r.push(h("b",{},"GOTY"));
-  if(s==="cent")r.push(!y||centEn(g,y)?h("b",{},"100 %"):"100 % en "+annee(g.ach.l));
+  if(g.perdu)r.push(h("span",{class:"ab"},"100 % perdu"));
+  else if(s==="cent")r.push(!y||centEn(g,y)?h("b",{},"100 %"):"100 % en "+annee(g.ach.l));
   else if(s==="abandon")r.push(h("span",{class:"ab"},"Abandonné"));
   else if(s)r.push(STATUTS[s]);
   if(g.ach&&!cent(g))r.push(g.ach.n+"/"+g.ach.t+" succès");
@@ -248,7 +308,7 @@ function infos(g,y){
   return r.flatMap((x,i)=>i?[" · ",x]:[x]);
 }
 function ligne(g,y,max){
-  const m=y?g.h[y]:g.min||0,plusieurs=y&&Object.keys(g.h).length>1;
+  const m=y?mn(g,y):g.min||0,plusieurs=y&&y!=="tout"&&Object.keys(g.h).length>1;
   return h("li",{},h("button",{class:"jeu","data-id":g.id,style:"--l:"+(max?Math.round(100*m/max):0)+"%",onclick:()=>fiche(g.id)},
     image(g),
     h("span",{},h("span",{class:"nom"},g.name),h("div",{class:"info"},...infos(g,y))),
@@ -257,33 +317,98 @@ function ligne(g,y,max){
 }
 function majLigne(g){
   const e=$('#vue .jeu[data-id="'+g.id+'"]');if(!e||onglet!=="journal")return;
-  const li=e.parentNode,n=ligne(g,anSel,1);n.firstChild.style.cssText=e.style.cssText;li.replaceWith(n);
+  const li=e.parentNode,n=ligne(g,qj.trim()?"tout":anSel,1);n.firstChild.style.cssText=e.style.cssText;li.replaceWith(n);
 }
 function annees(){
   const t={};for(const g of jeux())for(const y in g.h)t[y]=(t[y]||0)+g.h[y];
   return t;
 }
 const triAn=(a,b)=>(b==="?"?-1:+b)-(a==="?"?-1:+a);
-const dateDe=(g,y)=>(g.ach&&g.ach.ly[y])||(annee(g.last)==y?g.last:0)||(g.add&&g.add/1000)||0;
+const dateDe=(g,y)=>y==="tout"?g.last||(g.add&&g.add/1000)||0:(g.ach&&g.ach.ly[y])||(annee(g.last)==y?g.last:0)||(g.add&&g.add/1000)||0;
+let filtre="tout",moisSel=null,qj="";
+const MOIS=["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+const menu=(id,n,val,opts,f)=>[h("label",{for:id},n),h("select",{id,onchange:e=>f(e.target.value)},opts.map(([k,t])=>h("option",{value:k,selected:k===val},t)))];
 function vJournal(){
   const t=annees(),ys=Object.keys(t).sort(triAn);
   if(!ys.length)return[h("h1",{},"Journal"),h("p",{style:"margin:12px 0 20px"},"Tes jeux apparaîtront ici, rangés par année."),
     S.cfg.sid?null:h("button",{class:"btn",onclick:()=>aller("reglages")},"Connecter Steam")];
-  if(!(anSel in t))anSel=ys[0];
-  const y=anSel,maxA=Math.max(...Object.values(t),1),l=jeuxDe(y),max=Math.max(...l.map(g=>g.h[y]),1);
-  l.sort(tri==="temps"?(a,b)=>b.h[y]-a.h[y]:(a,b)=>dateDe(b,y)-dateDe(a,y));
-  const c=l.filter(g=>centEn(g,y)).length;
+  if(!(anSel in t)&&anSel!=="tout")anSel=ys[0];
+  const y=anSel,maxA=Math.max(...Object.values(t),1),l=jeuxDe(y),tot=l.reduce((a,g)=>a+mn(g,y),0),c=l.filter(g=>centEn(g,y)).length;
+  const mo=Array(12).fill(0);for(const g of l)if(g.ach&&g.ach.m&&g.ach.m[y])g.ach.m[y].forEach((n,i)=>mo[i]+=n);
+  const maxM=Math.max(...mo),btn=(a,i)=>h("button",{"aria-pressed":String(a===y),"aria-label":nomAn(a)+(i==null?"":", "+heures(t[a])),onclick:()=>{anSel=a;moisSel=null;if(a==="tout"&&filtre==="sortie")filtre="tout";dessiner()}},i==null?null:h("i",{style:"height:"+i+"px"}),nomAn(a));
   return[
-    h("div",{class:"annees",role:"group","aria-label":"Années"},ys.map(a=>h("button",{"aria-pressed":String(a===y),"aria-label":(a==="?"?"Sans date":a)+", "+heures(t[a]),onclick:()=>{anSel=a;dessiner()}},
-      h("i",{style:"height:"+Math.round(72*t[a]/maxA)+"px"}),a==="?"?"Sans date":a))),
-    h("div",{class:"titre"},h("h1",{class:y==="?"&&"mot"},y==="?"?"Sans date":y),h("button",{class:"btn2",onclick:()=>Native.share(texte(y))},"Partager")),
-    h("p",{class:"bilan"},pl(l.length,"jeu","jeux")+" · "+heures(t[y])+" · "+c+" à 100 %"),
-    h("div",{class:"outils",role:"group","aria-label":"Trier"},[["recent","Plus récents"],["temps","Plus joués"]].map(([k,n])=>h("button",{class:"puce","aria-pressed":String(tri===k),onclick:()=>{tri=k;dessiner()}},n))),
-    h("ul",{},l.map(g=>ligne(g,y,max)))];
+    h("div",{class:"annees",role:"group","aria-label":"Années"},ys.map(a=>btn(a,Math.round(72*t[a]/maxA))),btn("tout")),
+    h("div",{class:"titre"},h("h1",{class:y==="?"&&"mot"},nomAn(y)),h("button",{class:"btn2",onclick:()=>y==="?"?Native.share(texte(y)):bilan(y)},"Partager")),
+    h("p",{class:"bilan"},pl(l.length,"jeu","jeux")+" · "+heures(tot)+" · "+c+" à 100 %"),
+    maxM?h("p",{class:"sous"},pl(mo.reduce((a,b)=>a+b),"succès débloqué","succès débloqués")+", par mois"):null,
+    maxM?h("div",{class:"mois",role:"group","aria-label":"Succès par mois"},mo.map((n,i)=>h("button",{"aria-pressed":String(moisSel===i),"aria-label":MOIS[i]+", "+n+" succès",onclick:()=>{moisSel=moisSel===i?null:i;dessiner(true)}},h("i",{style:"height:"+Math.round(48*n/maxM)+"px"}),MOIS[i][0].toUpperCase()))):null,
+    h("input",{type:"search","aria-label":"Chercher dans toutes les années",placeholder:"Chercher dans toutes les années",value:qj,oninput:e=>{qj=e.target.value;liste()},style:"margin-bottom:8px"}),
+    h("div",{class:"outils",style:"position:relative"},
+      menu("tri","Trier",tri,[["recent","Plus récents"],["temps","Plus joués"],["serie","Par série"]],v=>{tri=v;liste()}),
+      menu("fil","Filtrer",filtre,[["tout","Tous les jeux"],["cent","À 100 %"],["pas","Pas à 100 %"],["abandon","Abandonnés"]].concat(/^\d/.test(y)?[["sortie","Sortis en "+y]]:[]),v=>{filtre=v;liste()})),
+    h("div",{id:"liste"})];
+}
+const sansAcc=t=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+function liste(){
+  const z=$("#liste");if(!z)return;
+  const cherche=sansAcc(qj.trim()),y=cherche?"tout":anSel;
+  let l=jeuxDe(y);
+  if(cherche)l=jeux().filter(g=>sansAcc(g.name).includes(cherche));
+  else{
+    if(moisSel!=null)l=l.filter(g=>g.ach&&g.ach.m&&g.ach.m[y]&&g.ach.m[y][moisSel]);
+    const F={cent:g=>centEn(g,y),pas:g=>!cent(g)&&!g.perdu,abandon:g=>statut(g)==="abandon",sortie:g=>g.rel===+y}[filtre];
+    if(F)l=l.filter(F);
+  }
+  const parT=(a,b)=>mn(b,y)-mn(a,y);
+  l.sort(tri==="recent"?(a,b)=>dateDe(b,y)-dateDe(a,y):parT);
+  const max=Math.max(...l.map(g=>mn(g,y)),1),ul=x=>h("ul",{},x.map(g=>ligne(g,y,max)));
+  const tete=cherche?pl(l.length,"jeu trouvé","jeux trouvés")+", toutes années confondues":moisSel!=null?pl(l.length,"jeu","jeux")+" avec un succès en "+MOIS[moisSel]:"";
+  let corps;
+  if(!l.length)corps=[h("p",{},cherche?"Aucun jeu de ton carnet ne porte ce nom.":filtre==="sortie"&&enDetails?"Les dates de sortie sont en cours de lecture. Reviens dans quelques minutes.":"Aucun jeu ne correspond à ce filtre.")];
+  else if(tri==="serie"){
+    const som=x=>x.reduce((a,g)=>a+mn(g,y),0),s=series(l),gr=s.filter(x=>x.l.length>1).sort((a,b)=>som(b.l)-som(a.l)),seuls=s.filter(x=>x.l.length<2).flatMap(x=>x.l).sort(parT);
+    const bl=(n,x)=>[h("div",{class:"groupe"},h("h2",{},n),h("span",{class:"info"},pl(x.length,"jeu","jeux")+" · "+heures(som(x)))),ul(x)];
+    corps=[...gr.flatMap(x=>bl(x.nom,x.l.sort(parT))),...(seuls.length?bl(gr.length?"Hors série":"Aucune série",seuls):[])];
+  }else corps=[ul(l)];
+  z.replaceChildren(...(tete?[h("p",{class:"sous",style:"margin-top:4px"},tete)]:[]),...corps);
+}
+/* ---------- bilan en image ---------- */
+function affiche(y){
+  const l=jeuxDe(y).sort((a,b)=>mn(b,y)-mn(a,y)),c=document.createElement("canvas");c.width=1080;c.height=1400;
+  const x=c.getContext("2d"),F=(t,p=400,brico=true)=>x.font=p+" "+t+"px "+(brico?"Brico,":"")+"system-ui,sans-serif";
+  const T=(t,px,py,col,max)=>{x.fillStyle=col;let u=t;if(max)while(u.length>1&&x.measureText(u).width>max)u=u.slice(0,-2).trimEnd()+"…";x.fillText(u,px,py)};
+  const TX="#eef3f2",DX="#a3b5bb",OR="#ffb84d";
+  x.fillStyle="#17212b";x.fillRect(0,0,1080,1400);
+  F(y==="tout"?200:300,800);x.letterSpacing="-8px";T(y==="tout"?"Mes jeux":y,64,y==="tout"?250:290,TX);x.letterSpacing="0px";
+  const col=[[String(l.length),l.length>1?"jeux":"jeu"],[Math.round(l.reduce((a,g)=>a+mn(g,y),0)/60).toLocaleString("fr-FR"),"heures"],[String(l.filter(g=>centEn(g,y)).length),"à 100 %"]];
+  col.forEach(([n,t],i)=>{F(92,750);T(n,72+i*325,440,i===2?OR:TX,300);F(36,400,false);T(t,72+i*325,492,DX)});
+  let py=590;const go=S.games[S.goty[y]],se=series(l).filter(s=>s.l.length>1).map(s=>[s.nom,s.l.reduce((a,g)=>a+mn(g,y),0)]).sort((a,b)=>b[1]-a[1])[0];
+  const fait=(t,v,col)=>{F(34,400,false);T(t,72,py,DX);F(44,700);T(v,330,py+2,col,680);py+=72};
+  if(go)fait("GOTY",go.name,OR);
+  if(se)fait("Top série",se[0],TX);
+  py=Math.max(py+20,680);const top=l.slice(0,5),m=mn(top[0]||{h:{}},y)||1;
+  F(34,400,false);T("Les plus joués",72,py,DX);py+=26;
+  for(const g of top){
+    x.fillStyle="#1f2c38";x.beginPath();x.roundRect(64,py,952,92,10);x.fill();
+    x.save();x.clip();x.fillStyle="#2b4452";x.fillRect(64,py,952*mn(g,y)/m,92);x.restore();
+    F(38,750);const t=heures(mn(g,y)),w=x.measureText(t).width;T(t,990-w,py+60,TX);
+    F(38,600,false);T(g.name,90,py+60,TX,850-w);py+=104;
+  }
+  F(28,400,false);T("Carnet de jeux",72,1352,DX);
+  return c.toDataURL("image/png");
+}
+async function bilan(y){
+  await document.fonts.load("800 60px Brico");
+  const src=affiche(y),f=$("#fiche");ouvert="bilan";
+  f.replaceChildren(h("div",{},h("button",{class:"btn2",style:"margin-bottom:12px",onclick:fermer},"Retour"),
+    h("img",{class:"affiche",src,alt:"Bilan "+nomAn(y)}),
+    h("div",{class:"actions",style:"justify-content:center"},h("button",{class:"btn",onclick:()=>Native.shareImage("carnet-de-jeux-"+y+".png",src.split(",")[1])},"Partager l’image"),
+      h("button",{class:"btn2",style:"min-height:48px",onclick:()=>Native.share(texte(y))},"Partager la liste"))));
+  f.hidden=false;f.scrollTop=0;
 }
 function texte(y){
   const l=jeuxDe(y).sort((a,b)=>dateDe(a,y)-dateDe(b,y));
-  return(y==="?"?"Sans date":y)+"\n"+l.map(g=>(centEn(g,y)?"[100%] ":"")+(g.rel===+y?"Sorti cette année - ":"")+g.name+(S.goty[y]===g.id?" (Goty)":"")+(statut(g)==="abandon"?" (Abandonné)":"")+" : "+(!g.h[y]&&g.min?"durée inconnue":heures(g.h[y]))).join("\n");
+  return nomAn(y)+"\n"+l.map(g=>(centEn(g,y)?"[100%] ":"")+(g.rel===+y?"Sorti cette année - ":"")+g.name+(S.goty[y]===g.id?" (Goty)":"")+(statut(g)==="abandon"?" (Abandonné)":"")+" : "+(!mn(g,y)&&g.min?"durée inconnue":heures(mn(g,y)))).join("\n");
 }
 let voirJamais=false;
 function vBacklog(){
@@ -296,6 +421,48 @@ function vBacklog(){
     jam.length?h("h2",{},"Jamais lancés"):null,
     jam.length?h("button",{class:"btn2",onclick:()=>{voirJamais=!voirJamais;dessiner(true)}},voirJamais?"Masquer":"Afficher "+pl(jam.length,"jeu de ta bibliothèque","jeux de ta bibliothèque")):null,
     voirJamais?h("ul",{style:"margin-top:12px"},jam.map(g=>ligne(g))):null];
+}
+/* ---------- onglet Succes ---------- */
+const perdus=()=>jeux().filter(g=>g.perdu&&!g.perdu.vu);
+let voirReste=false;
+function ligneS(g){
+  const reste=g.ach.t-g.ach.n;
+  return h("li",{},h("button",{class:"jeu",style:"--l:"+Math.round(100*g.ach.n/g.ach.t)+"%",onclick:()=>fiche(g.id)},image(g),
+    h("span",{},h("span",{class:"nom"},g.name),h("div",{class:"info"},g.perdu&&g.perdu.plus?h("span",{class:"ab"},pl(g.perdu.plus,"nouveau succès","nouveaux succès")+" · "):null,g.ach.n+" sur "+g.ach.t)),
+    h("span",{class:"tps num"},String(reste),h("small",{},reste>1?"restants":"restant"))));
+}
+function vSucces(){
+  const l=jeux().filter(g=>g.ach&&g.ach.n>0&&g.ach.n<g.ach.t&&!(g.perdu&&!g.perdu.vu)&&statut(g)!=="abandon").sort((a,b)=>(a.ach.t-a.ach.n)-(b.ach.t-b.ach.n)||b.ach.n/b.ach.t-a.ach.n/a.ach.t);
+  const pres=g=>g.ach.n/g.ach.t>=.8||(g.ach.t-g.ach.n<=5&&g.ach.n/g.ach.t>=.5),a=l.filter(pres),b=l.filter(g=>!pres(g)),pe=perdus();
+  return[h("h1",{},"Succès"),
+    h("h2",{},"100 % perdus"),
+    pe.length?h("ul",{},pe.sort((a,b)=>b.perdu.le-a.perdu.le).map(ligneS)):h("p",{},"Aucun. Chaque jour où tu ouvres l’application, tes jeux à 100 % sont contrôlés. Si l’un d’eux reçoit de nouveaux succès, il s’affiche ici."),
+    h("h2",{},"Presque finis"),
+    a.length?h("ul",{},a.map(ligneS)):h("p",{},"Aucun jeu proche des 100 % pour l’instant."),
+    b.length?h("h2",{},"Encore loin"):null,
+    b.length?h("button",{class:"btn2",onclick:()=>{voirReste=!voirReste;dessiner(true)}},voirReste?"Masquer":"Afficher "+pl(b.length,"jeu","jeux")):null,
+    voirReste?h("ul",{style:"margin-top:12px"},b.map(ligneS)):null];
+}
+const cacheS=new Map();
+async function manquants(g,z){
+  const dire=(t,re)=>z.replaceChildren(h("p",{},t),...(re?[h("button",{class:"btn2",style:"margin-top:8px",onclick:()=>manquants(g,z)},"Réessayer")]:[]));
+  let l=cacheS.get(g.id+":"+g.ach.n+"/"+g.ach.t);
+  if(!l){
+    if(!S.cfg.key)return dire("Connecte Steam dans Réglages pour voir les succès manquants.");
+    dire("Lecture des succès manquants…");
+    const sch=x=>api("ISteamUserStats/GetSchemaForGame/v2",{appid:g.app,l:x});
+    const [pa,fr,en,gl]=await Promise.all([api("ISteamUserStats/GetPlayerAchievements/v1",{steamid:S.cfg.sid,appid:g.app}),sch("french"),sch("english"),api("ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2",{gameid:g.app})]);
+    const mes=pa.j&&pa.j.playerstats&&pa.j.playerstats.achievements,lst=r=>(r.j&&r.j.game&&r.j.game.availableGameStats&&r.j.game.availableGameStats.achievements)||[];
+    if(!mes||!lst(fr).length)return dire("Steam n’a pas donné la liste. Vérifie ton réseau et réessaie.",true);
+    const F=new Map(lst(fr).map(a=>[a.name,a])),E=new Map(lst(en).map(a=>[a.name,a])),P=new Map(((gl.j&&gl.j.achievementpercentages&&gl.j.achievementpercentages.achievements)||[]).map(a=>[a.name,parseFloat(a.percent)]));
+    l=mes.filter(a=>!a.achieved).map(a=>{const f=F.get(a.apiname)||{},e=E.get(a.apiname)||{};
+      return{nom:f.displayName||e.displayName||a.apiname,desc:f.description||e.description||"",en:e.displayName||f.displayName||"",ic:f.icongray||"",pc:P.get(a.apiname)}}).sort((a,b)=>(b.pc??-1)-(a.pc??-1));
+    cacheS.set(g.id+":"+g.ach.n+"/"+g.ach.t,l);
+  }
+  z.replaceChildren(h("p",{class:"sous"},"Du plus courant au plus rare."),...l.map(a=>h("div",{class:"succes"},
+    /^https:\/\//.test(a.ic)?h("img",{src:a.ic,alt:"",loading:"lazy",onerror:e=>e.target.style.visibility="hidden"}):h("div",{class:"img"}),
+    h("div",{},h("div",{class:"nom"},a.nom),h("div",{class:"info"},a.desc||"Description cachée par Steam. Un guide te la donnera."),a.pc!=null&&!isNaN(a.pc)?h("div",{class:"info"},a.pc.toLocaleString("fr-FR",{maximumFractionDigits:1})+" % des joueurs l’ont"):null),
+    h("button",{class:"btn2","aria-label":"Chercher un guide pour "+a.nom,onclick:()=>Native.open("https://www.google.com/search?"+new URLSearchParams({q:g.name.replace(/[™®]/g,"")+" \""+a.en+"\" achievement guide"}))},"Guide"))));
 }
 let q="",res=null,errQ="",nq=0;
 async function chercher(){
@@ -359,7 +526,7 @@ function vReglages(){
     h("div",{class:"actions",style:"margin-top:12px"},
       h("button",{class:"btn2",onclick:()=>Native.exportFile("carnet-de-jeux-"+new Date().toISOString().slice(0,10)+".json",JSON.stringify({...S,cfg:{sid:S.cfg.sid}}))},"Exporter"),
       h("button",{class:"btn2",onclick:()=>Native.importFile()},"Restaurer")),
-    ...(Object.values(S.games).some(g=>g.hide)?[h("h2",{},"Jeux masqués"),h("ul",{},Object.values(S.games).filter(g=>g.hide).map(g=>ligne(g)))]:[]),
+    ...(Object.values(S.games).some(masque)?[h("h2",{},"Jeux masqués"),h("p",{style:"margin-bottom:10px"},"Les démos arrivent ici toutes seules. Ouvre une fiche pour réafficher un jeu."),h("ul",{},Object.values(S.games).filter(masque).map(g=>ligne(g)))]:[]),
     h("h2",{},"Comment les années sont calculées"),
     h("p",{},"Steam donne la date de chaque succès, mais seulement un temps de jeu total. Pour un jeu joué sur plusieurs années, le carnet partage donc le temps selon les succès débloqués chaque année. Le signe ≈ l’indique. Ensuite, chaque synchronisation ajoute le temps réellement joué depuis la précédente. Tu peux tout corriger dans la fiche d’un jeu.")];
 }
@@ -383,7 +550,7 @@ function fiche(id,edition){
   const g=S.games[id],f=$("#fiche");if(!g)return;ouvert=id;
   const refaire=ed=>{save();const y=f.scrollTop;fiche(id,ed);f.scrollTop=y};
   const ys=Object.keys(g.h).sort(triAn),man=!g.app;
-  const zone=h("div",{});
+  const zone=h("div",{}),zs=h("div",{});
   const lignes=()=>zone.replaceChildren(
     ...(ys.length?ys.map(y=>h("div",{class:"ligne"},h("span",{},y==="?"?"Sans date":y),h("span",{},!g.h[y]&&g.min?"durée inconnue":(ys.length>1&&!g.fixe?"≈ ":"")+heures(g.h[y])))):[h("p",{},"Pas encore joué.")]),
     h("div",{class:"actions",style:"margin-top:12px"},h("button",{class:"btn2",onclick:()=>editer()},ys.length?"Corriger":"Ajouter une année")));
@@ -415,18 +582,23 @@ function fiche(id,edition){
     auto&&h("p",{style:"margin-top:8px;font-size:15px"},g.st?"Choisi par toi. Touche encore pour revenir au statut automatique.":"Calculé d’après Steam."),
     h("h2",{},"Temps de jeu"),
     h("div",{class:"ligne"},h("span",{},"Total"),h("strong",{},heures(g.min||0))),zone,
+    g.perdu&&g.ach?h("div",{class:"alerte"},h("p",{},"Ce jeu était à 100 %. "+(g.perdu.plus?pl(g.perdu.plus,"succès a été ajouté","succès ont été ajoutés")+", repéré"+(g.perdu.plus>1?"s":"")+" le ":"Changement repéré le ")+jour(g.perdu.le/1000)+"."),
+      g.perdu.vu?h("span",{class:"info"},"Alerte ignorée"):h("button",{class:"btn2",onclick:()=>{g.perdu.vu=1;refaire();}},"Ignorer cette alerte")):null,
     g.ach&&[h("h2",{},"Succès"),h("div",{class:"ligne"},h("span",{},"Débloqués"),h("span",{},g.ach.n+" sur "+g.ach.t)),
       g.ach.f?h("div",{class:"ligne"},h("span",{},"Premier"),h("span",{},jour(g.ach.f))):null,
       g.ach.l?h("div",{class:"ligne"},h("span",{},"Dernier"),h("span",{},jour(g.ach.l))):null],
+    g.ach&&g.ach.n<g.ach.t&&[h("h2",{},"Succès manquants"),zs],
     h("label",{for:"note",style:"margin-top:28px"},"Ton avis"),
     h("textarea",{id:"note",value:g.note||"",placeholder:"Ce que tu en as pensé, pourquoi tu l’as lâché…",oninput:e=>{g.note=e.target.value;save()}}),
+    h("label",{for:"serie"},"Série"),
+    h("input",{id:"serie",value:g.serie||"",placeholder:"Automatique",oninput:e=>{g.serie=e.target.value.trim()||null;save()}}),
     h("div",{class:"actions"},
       ys.filter(y=>y!=="?").slice(0,3).map(y=>h("button",{class:"puce","aria-pressed":String(S.goty[y]===id),onclick:()=>{if(S.goty[y]===id)delete S.goty[y];else S.goty[y]=id;refaire()}},"GOTY "+y)),
       g.app&&h("button",{class:"btn2",onclick:()=>Native.open("https://store.steampowered.com/app/"+g.app+"/")},"Voir sur Steam"),
-      auto?h("button",{class:"btn2",onclick:()=>{g.hide=!g.hide;save();toast(g.hide?"Masqué. Tu le retrouves dans Réglages.":"Le jeu est de nouveau visible");fermer()}},g.hide?"Réafficher":"Masquer")
+      auto?h("button",{class:"btn2",onclick:()=>{g.hide=!masque(g);save();toast(g.hide?"Masqué. Tu le retrouves dans Réglages.":"Le jeu est de nouveau visible");fermer()}},masque(g)?"Réafficher":"Masquer")
         :h("button",{class:"btn2",onclick:e=>{const b=e.target;if(!b.dataset.ok){b.dataset.ok=1;b.textContent="Confirmer la suppression";return}
           delete S.games[id];for(const y in S.goty)if(S.goty[y]===id)delete S.goty[y];save();fermer()}},"Supprimer"))));
-  f.hidden=false;f.scrollTop=0;
+  f.hidden=false;f.scrollTop=0;if(g.ach&&g.ach.n<g.ach.t)manquants(g,zs);
 }
 function fermer(){$("#fiche").hidden=true;ouvert=null;dessiner(true)}
 
@@ -436,14 +608,14 @@ function etatSync(){
   if(onglet!=="journal"){e&&e.remove();return}
   const n=enSync?h("div",{class:"etat",id:"etat"},h("span",{},prog[1]?"Lecture des succès : "+prog[0]+" sur "+prog[1]:"Connexion à Steam…"),prog[1]?h("progress",{value:prog[0],max:prog[1],"aria-label":"Avancement"}):null)
     :errSync||illisible?h("div",{class:"etat",id:"etat"},h("span",{},illisible?"Ton carnet n’a pas pu être lu. Restaure une sauvegarde depuis Réglages.":errSync),S.cfg.key&&!illisible?h("button",{class:"btn2",onclick:sync},"Réessayer"):null)
-    :S.sync?h("div",{class:"etat",id:"etat"},h("span",{},"Steam lu le "+new Date(S.sync).toLocaleString("fr-FR",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(S.refus?". Steam refuse les succès de "+pl(S.refus,"jeu","jeux")+".":"")),h("button",{class:"btn2",onclick:sync},"Actualiser")):null;
+    :S.sync?h("div",{class:"etat ok",id:"etat"},h("span",{},"Steam lu le "+new Date(S.sync).toLocaleString("fr-FR",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(S.refus?". Steam refuse les succès de "+pl(S.refus,"jeu","jeux")+".":"")),h("button",{class:"btn2",onclick:sync},"Actualiser")):null;
   if(e)n?e.replaceWith(n):e.remove();else if(n)v.prepend(n);
 }
 function dessiner(garder){
   const v=$("#vue"),y=v.scrollTop,bande=$(".annees"),x=bande?bande.scrollLeft:0;
-  v.replaceChildren(...({journal:vJournal,backlog:vBacklog,ajouter:vAjouter,reglages:vReglages})[onglet]().filter(Boolean));
-  $("#nav").replaceChildren(...Object.entries(ONGLETS).map(([k,n])=>h("button",{"aria-current":k===onglet?"page":null,onclick:()=>aller(k)},n)));
-  etatSync();if(onglet==="ajouter")zoneRes();
+  v.replaceChildren(...({journal:vJournal,backlog:vBacklog,succes:vSucces,ajouter:vAjouter,reglages:vReglages})[onglet]().filter(Boolean));
+  $("#nav").replaceChildren(...Object.entries(ONGLETS).map(([k,n])=>h("button",{"aria-current":k===onglet?"page":null,onclick:()=>aller(k)},n,k==="succes"&&perdus().length?h("span",{class:"pastille","aria-label":pl(perdus().length,"100 % perdu","100 % perdus")},String(perdus().length)):null)));
+  etatSync();if(onglet==="ajouter")zoneRes();if(onglet==="journal")liste();
   v.scrollTop=garder?y:0;if($(".annees"))$(".annees").scrollLeft=x;
   if(onglet==="journal"&&!enSync)details();
 }
