@@ -78,6 +78,14 @@ ol li{margin:10px 0}
 .succes img,.succes .img{width:44px;height:44px;border-radius:6px}
 .alerte{border:1px solid var(--rouge);border-radius:8px;padding:12px 14px;margin-top:14px}
 .alerte p{color:var(--texte);margin-bottom:8px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:12px 0 8px}
+.cal span{text-align:center;font-size:13px;color:var(--doux)}
+.cal button{padding:0;min-height:52px;border-radius:6px;background:linear-gradient(var(--barre),var(--barre)) 0 100%/100% var(--l,0%) no-repeat var(--haut);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:13px;color:var(--doux);line-height:1.25}
+.cal button b{color:var(--texte);font-size:14px;font-variant-numeric:tabular-nums}
+.cal button:disabled{background:none;opacity:.45;cursor:default}
+.cal button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--or)}
+.boite{background:var(--haut);border-radius:8px;padding:14px;margin-bottom:18px}
+.boite p{color:var(--texte);margin-bottom:10px}
 .affiche{display:block;width:100%;max-width:420px;border-radius:8px;margin:0 auto}
 [hidden]{display:none!important}
 </style>
@@ -116,10 +124,11 @@ function get(url){return new Promise(r=>{const id=++seq;attente.set(id,r);Native
 const api=(chemin,p)=>get("https://api.steampowered.com/"+chemin+"/?"+new URLSearchParams({key:S.cfg.key,format:"json",...p}));
 
 /* ---------- donnees ---------- */
-const vide=()=>({v:1,cfg:{},games:{},goty:{},sync:0});
+const vide=()=>({v:1,cfg:{},games:{},goty:{},jours:{},flou:{},sync:0});
 let S=vide();
 let illisible=false;
 {const brut=Native.load();if(brut){try{S=Object.assign(vide(),JSON.parse(brut))}catch(e){illisible=true}}}
+if(!S.depuis)S.depuis=Date.now(); /* debut du suivi par jour */
 let ts;function save(){clearTimeout(ts);ts=setTimeout(ecrire,250)}
 function ecrire(){clearTimeout(ts);if(!Native.save(JSON.stringify(S)))toast("L’enregistrement a échoué. Vérifie l’espace libre.")}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)ecrire()});
@@ -147,11 +156,40 @@ function calculer(g){
   g.h=repartir(g.min,p,y);
   if(y&&!(y in g.h)&&!cent(g))g.h[y]=0; /* relance sans nouveau succes : duree inconnue */
 }
-function ajouterDelta(g,d,avant){
-  const p={};
-  if(g.ach)for(const y in g.ach.y){const n=g.ach.y[y]-((avant&&avant.y[y])||0);if(n>0)p[y]=n}
-  const r=repartir(d,p,annee(g.last)||NOW());
-  for(const y in r)g.h[y]=(g.h[y]||0)+r[y];
+/* ---------- heures par jour ---------- */
+const cleJour=ms=>{const d=new Date(ms),z=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())};
+const dateJour=k=>new Date(+k.slice(0,4),+k.slice(5,7)-1,+k.slice(8),12);
+/* d minutes jouees entre les lectures t1 et t2 : rangees au jour de la derniere partie. Rend l'annee. */
+function noter(g,d,t1,t2,last){
+  const k=cleJour(t1?Math.min(t2,Math.max(t1,last?last*1000:t2)):last?last*1000:t2);
+  if(t1){
+    const j=S.jours[k]||(S.jours[k]={});j[g.id]=(j[g.id]||0)+d;
+    /* trop long entre deux lectures, ou plus de minutes que possible : jour approximatif */
+    if(cleJour(t1)!==cleJour(t2)&&t2-t1>30*36e5||d>(t2-t1)/6e4+30)S.flou[k]=1;
+  }
+  return k.slice(0,4);
+}
+/* Integre ce que la tache de fond a lu pendant que l'application etait fermee. */
+function relever(){
+  if(enSync||illisible)return;
+  let r;try{r=JSON.parse(Native.releves())}catch(e){return}
+  S.fond=r.lu||S.fond||0;
+  let fin=0;
+  for(const {t,g:l} of r.q||[]){
+    fin=t;const t1=S.lu||S.sync||0;if(t<=t1)continue;
+    for(const [app,min,last,nom] of l){
+      const id="s"+app;let g=S.games[id];const connu=!!g&&!!g.lib;
+      if(!g)g=S.games[id]={id,app,name:nom||"Jeu "+app,h:{},min:0};
+      const d=min-(connu?g.min||0:0);
+      if(d<=0&&connu)continue;
+      if(connu?d>0:t1&&last*1000>t1&&d<=(t-t1)/6e4+30){const y=noter(g,d,t1,t,last);if(g.ok||g.fixe)g.h[y]=(g.h[y]||0)+d}
+      g.lib=true;g.min=min;if(last>1e9)g.last=last;g.relire=1;if(!g.ok&&!g.fixe)calculer(g);
+      if(g.st==="afaire")g.st=null;
+    }
+    S.lu=t;
+  }
+  for(const app in r.alertes||{}){const g=S.games["s"+app];if(g&&cent(g)&&g.ach&&r.alertes[app]!==g.ach.t)g.relire=1}
+  if(fin){ecrire();Native.vider(fin)}
 }
 function lireSucces(l){
   const a={n:0,t:l.length,y:{},ly:{},m:{},f:0,l:0};
@@ -220,10 +258,11 @@ function controler(s){
 }
 async function sync(){
   if(enSync||!S.cfg.key||!S.cfg.sid)return;
+  relever();const t1=S.lu||S.sync||0;
   enSync=true;errSync="";prog=[0,0];etatSync();
   try{
     const r=await api("IPlayerService/GetOwnedGames/v1",{steamid:S.cfg.sid,include_appinfo:1,include_played_free_games:1,skip_unvetted_apps:0});
-    controler(r.status);
+    controler(r.status);const t2=Date.now();
     const l=r.j&&r.j.response&&r.j.response.games;
     if(!l)throw Error("Steam ne montre pas tes jeux. Dans Steam : Profil > Modifier le profil > Confidentialité, mets « Détails des jeux » en public.");
     const aLire=[],controle=Date.now()-(S.verif||0)>20*36e5; /* une fois par jour, on relit les jeux a 100 % */
@@ -232,14 +271,14 @@ async function sync(){
       const g=S.games[id]||(S.games[id]={id,app:o.appid,h:{},min:0});
       g.name=o.name||g.name||"Jeu "+o.appid;g.lib=true;
       const last=o.rtime_last_played>1e9?o.rtime_last_played:0;
-      if(o.playtime_forever>0&&(!g.ok||o.playtime_forever!==g.min||last!==(g.last||0)||(g.ach&&!g.ach.m)||(controle&&g.ach&&(cent(g)||g.perdu))))aLire.push([g,o.playtime_forever,last]);
+      if(o.playtime_forever>0&&(!g.ok||o.playtime_forever!==g.min||last!==(g.last||0)||g.relire||(g.ach&&!g.ach.m)||(controle&&g.ach&&(cent(g)||g.perdu))))aLire.push([g,o.playtime_forever,last,neuf]);
       else if(neuf)g.min=o.playtime_forever||0;
     }
     prog=[0,aLire.length];etatSync();
     let lus=0,refus=0,rate=0;
     const travail=async()=>{
       for(let x;(x=aLire.shift());){
-        const [g,min,last]=x,avant=g.ach,vieux=g.min||0;
+        const [g,min,last,neuf]=x,avant=g.ach,vieux=g.min||0;
         const a=await api("ISteamUserStats/GetPlayerAchievements/v1",{steamid:S.cfg.sid,appid:g.app});
         const ps=a.j&&a.j.playerstats;
         let ok=true;
@@ -247,20 +286,21 @@ async function sync(){
         else if(a.status===400||(a.status===200&&ps)){/* jeu sans succes */}
         else{ok=false;if(a.status===403)refus++;else rate++}
         g.last=last;g.min=min;
-        if(!g.ok){if(!g.fixe)calculer(g);else if(min>vieux)ajouterDelta(g,min-vieux,avant)}
-        else if(min>vieux)ajouterDelta(g,min-vieux,avant);
-        if(ok)g.ok=1;
+        const d=min-vieux;
+        if(d>0&&(!neuf||(t1&&last*1000>t1&&d<=(t2-t1)/6e4+30))){const y=noter(g,d,t1,t2,last);if(g.ok||g.fixe)g.h[y]=(g.h[y]||0)+d}
+        if(!g.ok&&!g.fixe)calculer(g);
+        if(ok){g.ok=1;delete g.relire}
         if(g.st==="afaire")g.st=null;
         prog[0]++;if(prog[0]%5===0)etatSync();
       }};
     await Promise.all([travail(),travail(),travail(),travail()]);
-    S.sync=Date.now();S.refus=refus;if(controle&&!rate)S.verif=Date.now();
+    S.sync=Date.now();S.lu=t2;S.refus=refus;if(controle&&!rate)S.verif=Date.now();
     /* un refus isole ne concerne que ce jeu ; le profil est ferme si rien ne passe */
     if(refus>2&&!lus&&!Object.values(S.games).some(g=>g.ach))errSync="Steam cache tes succès. Mets « Détails des jeux » en public dans la confidentialité de ton profil, puis synchronise.";
     else if(rate)errSync=pl(rate,"jeu n’a pas pu être lu","jeux n’ont pas pu être lus")+". Ils seront relus à la prochaine synchronisation.";
   }catch(e){errSync=e.message}
   enSync=false;prog=null;ecrire();
-  dessiner(true);
+  dessiner(true);if(ouvert&&S.games[ouvert]&&document.activeElement===document.body)fiche(ouvert);
 }
 /* Annee de sortie et image officielle, au compte-gouttes pour respecter Steam. */
 let enDetails=false,pauseDetails=0;
@@ -273,6 +313,7 @@ async function details(){
     if(r.status!==200||!r.j){pauseDetails=Date.now()+3e5;break}
     const d=r.j[g.app]&&r.j[g.app].data,m=d&&d.release_date&&/\b(19|20)\d\d\b/.exec(d.release_date.date);
     g.rel=m?+m[0]:0;if(d&&d.header_image)g.img=d.header_image;
+    if(d&&d.type==="dlc"&&d.fullgame&&S.games["s"+d.fullgame.appid]&&g.dlcDe===undefined)g.dlcDe="s"+d.fullgame.appid;
     save();majLigne(g);
     await new Promise(f=>setTimeout(f,1600));
   }
@@ -281,12 +322,21 @@ async function details(){
 
 /* ---------- affichage ---------- */
 let onglet="journal",anSel=null,tri="recent",ouvert=null;
-const ONGLETS={journal:"Journal",backlog:"Backlog",succes:"Succès",ajouter:"Ajouter",reglages:"Réglages"};
+const ONGLETS={journal:"Journal",jours:"Jours",succes:"Succès",backlog:"Backlog",ajouter:"Ajouter"};
 const DEMO=/\b(demo|démo|playtest|public test|test server)\b/i;
 const masque=g=>g.hide==null?!!(g.app&&g.lib&&DEMO.test(g.name)):g.hide;
-const jeux=()=>Object.values(S.games).filter(g=>!masque(g));
-const jeuxDe=y=>jeux().filter(g=>y==="tout"?Object.keys(g.h).length:y in g.h);
-const mn=(g,y)=>y==="tout"?g.min||0:g.h[y]||0;
+/* Un DLC qui a sa propre entree Steam peut etre range sous son jeu. */
+const parent=g=>{const p=g.dlcDe&&S.games[g.dlcDe];return p&&p!==g&&!p.dlcDe&&!masque(p)?p:null};
+const dlcs=g=>Object.values(S.games).filter(x=>x.dlcDe===g.id&&parent(x)===g&&!masque(x));
+let KIDS=new Map();
+function indexer(){KIDS=new Map();for(const g of Object.values(S.games)){const p=!masque(g)&&parent(g);if(p)KIDS.set(p.id,[...(KIDS.get(p.id)||[]),g])}}
+const kids=g=>KIDS.get(g.id)||[];
+const ht=g=>{const k=kids(g);if(!k.length)return g.h;const o={...g.h};for(const x of k)for(const y in x.h)o[y]=(o[y]||0)+x.h[y];return o};
+const mt=g=>kids(g).reduce((a,x)=>a+(x.min||0),g.min||0);
+const visibles=()=>Object.values(S.games).filter(g=>!masque(g));
+const jeux=()=>visibles().filter(g=>!parent(g));
+const jeuxDe=y=>jeux().filter(g=>{const x=ht(g);return y==="tout"?Object.keys(x).length:y in x});
+const mn=(g,y)=>y==="tout"?mt(g):ht(g)[y]||0;
 const nomAn=y=>y==="?"?"Sans date":y==="tout"?"Tout":y;
 function image(g,cl){
   const ini=()=>h("div",{class:"img "+(cl||""),"aria-hidden":"true"},(g.name||"?").slice(0,2).toUpperCase());
@@ -305,22 +355,23 @@ function infos(g,y){
   if(g.ach&&!cent(g))r.push(g.ach.n+"/"+g.ach.t+" succès");
   if(y&&g.rel===+y)r.push("sorti cette année");
   if(g.pf)r.push(g.pf);
+  if(kids(g).length)r.push("avec "+pl(kids(g).length,"DLC","DLC"));
   return r.flatMap((x,i)=>i?[" · ",x]:[x]);
 }
 function ligne(g,y,max){
-  const m=y?mn(g,y):g.min||0,plusieurs=y&&y!=="tout"&&Object.keys(g.h).length>1;
+  const m=y?mn(g,y):mt(g),plusieurs=y&&y!=="tout"&&Object.keys(ht(g)).length>1;
   return h("li",{},h("button",{class:"jeu","data-id":g.id,style:"--l:"+(max?Math.round(100*m/max):0)+"%",onclick:()=>fiche(g.id)},
     image(g),
     h("span",{},h("span",{class:"nom"},g.name),h("div",{class:"info"},...infos(g,y))),
-    h("span",{class:"tps num"},y&&!m&&g.min?"?":m||y?(plusieurs&&!g.fixe?"≈ ":"")+heures(m):"",
-      plusieurs&&h("small",{},heures(g.min)+" en tout"))));
+    h("span",{class:"tps num"},y&&!m&&g.min?"?":m||y?(plusieurs&&!g.fixe&&(y==="?"||+y<=annee(S.depuis/1000))?"≈ ":"")+heures(m):"",
+      plusieurs&&h("small",{},heures(mt(g))+" en tout"))));
 }
 function majLigne(g){
   const e=$('#vue .jeu[data-id="'+g.id+'"]');if(!e||onglet!=="journal")return;
   const li=e.parentNode,n=ligne(g,qj.trim()?"tout":anSel,1);n.firstChild.style.cssText=e.style.cssText;li.replaceWith(n);
 }
 function annees(){
-  const t={};for(const g of jeux())for(const y in g.h)t[y]=(t[y]||0)+g.h[y];
+  const t={};for(const g of visibles())for(const y in g.h)t[y]=(t[y]||0)+g.h[y];
   return t;
 }
 const triAn=(a,b)=>(b==="?"?-1:+b)-(a==="?"?-1:+a);
@@ -328,18 +379,25 @@ const dateDe=(g,y)=>y==="tout"?g.last||(g.add&&g.add/1000)||0:(g.ach&&g.ach.ly[y
 let filtre="tout",moisSel=null,qj="";
 const MOIS=["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
 const menu=(id,n,val,opts,f)=>[h("label",{for:id},n),h("select",{id,onchange:e=>f(e.target.value)},opts.map(([k,t])=>h("option",{value:k,selected:k===val},t)))];
+function compare(y,n,tot){
+  const a=String(+y-1);if(!/^\d/.test(y))return null;
+  const l=jeuxDe(a);if(!l.length)return null;
+  const s=x=>x>0?"+ ":x<0?"− ":"",dn=n-l.length,dh=tot-l.reduce((x,g)=>x+mn(g,a),0);
+  return h("p",{class:"sous",style:"margin-top:-12px;margin-bottom:18px"},"Par rapport à "+a+(+y===NOW()?" entière":"")+" : "+s(dn)+pl(Math.abs(dn),"jeu","jeux")+", "+s(dh)+heures(Math.abs(dh)));
+}
 function vJournal(){
   const t=annees(),ys=Object.keys(t).sort(triAn);
   if(!ys.length)return[h("h1",{},"Journal"),h("p",{style:"margin:12px 0 20px"},"Tes jeux apparaîtront ici, rangés par année."),
     S.cfg.sid?null:h("button",{class:"btn",onclick:()=>aller("reglages")},"Connecter Steam")];
   if(!(anSel in t)&&anSel!=="tout")anSel=ys[0];
   const y=anSel,maxA=Math.max(...Object.values(t),1),l=jeuxDe(y),tot=l.reduce((a,g)=>a+mn(g,y),0),c=l.filter(g=>centEn(g,y)).length;
-  const mo=Array(12).fill(0);for(const g of l)if(g.ach&&g.ach.m&&g.ach.m[y])g.ach.m[y].forEach((n,i)=>mo[i]+=n);
+  const mo=Array(12).fill(0);for(const g of l.flatMap(g=>[g,...kids(g)]))if(g.ach&&g.ach.m&&g.ach.m[y])g.ach.m[y].forEach((n,i)=>mo[i]+=n);
   const maxM=Math.max(...mo),btn=(a,i)=>h("button",{"aria-pressed":String(a===y),"aria-label":nomAn(a)+(i==null?"":", "+heures(t[a])),onclick:()=>{anSel=a;moisSel=null;if(a==="tout"&&filtre==="sortie")filtre="tout";dessiner()}},i==null?null:h("i",{style:"height:"+i+"px"}),nomAn(a));
   return[
     h("div",{class:"annees",role:"group","aria-label":"Années"},ys.map(a=>btn(a,Math.round(72*t[a]/maxA))),btn("tout")),
     h("div",{class:"titre"},h("h1",{class:y==="?"&&"mot"},nomAn(y)),h("button",{class:"btn2",onclick:()=>y==="?"?Native.share(texte(y)):bilan(y)},"Partager")),
     h("p",{class:"bilan"},pl(l.length,"jeu","jeux")+" · "+heures(tot)+" · "+c+" à 100 %"),
+    compare(y,l.length,tot),
     maxM?h("p",{class:"sous"},pl(mo.reduce((a,b)=>a+b),"succès débloqué","succès débloqués")+", par mois"):null,
     maxM?h("div",{class:"mois",role:"group","aria-label":"Succès par mois"},mo.map((n,i)=>h("button",{"aria-pressed":String(moisSel===i),"aria-label":MOIS[i]+", "+n+" succès",onclick:()=>{moisSel=moisSel===i?null:i;dessiner(true)}},h("i",{style:"height:"+Math.round(48*n/maxM)+"px"}),MOIS[i][0].toUpperCase()))):null,
     h("input",{type:"search","aria-label":"Chercher dans toutes les années",placeholder:"Chercher dans toutes les années",value:qj,oninput:e=>{qj=e.target.value;liste()},style:"margin-bottom:8px"}),
@@ -350,12 +408,13 @@ function vJournal(){
 }
 const sansAcc=t=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 function liste(){
+  indexer();
   const z=$("#liste");if(!z)return;
   const cherche=sansAcc(qj.trim()),y=cherche?"tout":anSel;
   let l=jeuxDe(y);
-  if(cherche)l=jeux().filter(g=>sansAcc(g.name).includes(cherche));
+  if(cherche)l=jeux().filter(g=>[g,...kids(g)].some(x=>sansAcc(x.name).includes(cherche)));
   else{
-    if(moisSel!=null)l=l.filter(g=>g.ach&&g.ach.m&&g.ach.m[y]&&g.ach.m[y][moisSel]);
+    if(moisSel!=null)l=l.filter(g=>[g,...kids(g)].some(x=>x.ach&&x.ach.m&&x.ach.m[y]&&x.ach.m[y][moisSel]));
     const F={cent:g=>centEn(g,y),pas:g=>!cent(g)&&!g.perdu,abandon:g=>statut(g)==="abandon",sortie:g=>g.rel===+y}[filtre];
     if(F)l=l.filter(F);
   }
@@ -422,8 +481,36 @@ function vBacklog(){
     jam.length?h("button",{class:"btn2",onclick:()=>{voirJamais=!voirJamais;dessiner(true)}},voirJamais?"Masquer":"Afficher "+pl(jam.length,"jeu de ta bibliothèque","jeux de ta bibliothèque")):null,
     voirJamais?h("ul",{style:"margin-top:12px"},jam.map(g=>ligne(g))):null];
 }
+/* ---------- onglet Jours ---------- */
+let moisJ=null,jourSel=null;
+const totJour=k=>{let t=0;const j=S.jours[k]||{};for(const id in j)if(S.games[id]&&!masque(S.games[id]))t+=j[id];return t};
+const court=m=>m<60?m+" min":(m/60).toLocaleString("fr-FR",{maximumFractionDigits:1})+" h";
+function vJours(){
+  const debut=cleJour(S.depuis),auj=cleJour(Date.now()),ks=Object.keys(S.jours).filter(totJour).sort();
+  const depuis="Suivi commencé le "+jour(S.depuis/1000)+".";
+  if(!S.cfg.sid)return[h("h1",{},"Jours"),h("p",{style:"margin:12px 0 20px"},"Connecte Steam pour suivre tes heures jour par jour."),h("button",{class:"btn",onclick:()=>aller("reglages")},"Connecter Steam")];
+  if(!moisJ)moisJ=(ks[ks.length-1]||auj).slice(0,7);
+  if(!jourSel||jourSel.slice(0,7)!==moisJ)jourSel=ks.filter(k=>k.slice(0,7)===moisJ).pop()||null;
+  const [a,m]=moisJ.split("-").map(Number),nb=new Date(a,m,0).getDate(),vide=(new Date(a,m-1,1).getDay()+6)%7;
+  const cle=d=>moisJ+"-"+String(d).padStart(2,"0"),js=Array.from({length:nb},(_,i)=>cle(i+1)),max=Math.max(...js.map(totJour),1),tot=js.reduce((x,k)=>x+totJour(k),0),joues=js.filter(totJour).length;
+  const bouge=n=>{const d=new Date(a,m-1+n,1);moisJ=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");jourSel=null;dessiner()};
+  const premier=ks.length&&ks[0]<debut?ks[0]:debut;
+  const liste=jourSel?Object.entries(S.jours[jourSel]).map(([id,x])=>[S.games[id],x]).filter(([g])=>g&&!masque(g)).sort((x,y)=>y[1]-x[1]):[];
+  return[h("h1",{},"Jours"),
+    h("div",{class:"groupe"},h("button",{class:"btn2","aria-label":"Mois précédent",disabled:moisJ<=premier.slice(0,7),style:moisJ<=premier.slice(0,7)?"visibility:hidden":null,onclick:()=>bouge(-1)},"‹"),
+      h("h2",{},MOIS[m-1][0].toUpperCase()+MOIS[m-1].slice(1)+" "+a),
+      h("button",{class:"btn2","aria-label":"Mois suivant",style:moisJ>=auj.slice(0,7)?"visibility:hidden":null,onclick:()=>bouge(1)},"›")),
+    h("p",{class:"info",style:"text-align:center"},tot?heures(tot)+" sur "+pl(joues,"jour joué","jours joués"):"Aucune partie enregistrée"),
+    h("div",{class:"cal"},["L","M","M","J","V","S","D"].map(x=>h("span",{"aria-hidden":"true"},x)),
+      js.map((k,i)=>{const t=totJour(k);return h("button",{disabled:!t,"aria-pressed":t?String(k===jourSel):null,"aria-label":(i+1)+" "+MOIS[m-1]+(t?", "+heures(t):""),style:(i?"":"grid-column-start:"+(vide+1)+";")+"--l:"+Math.round(100*t/max)+"%",onclick:()=>{jourSel=k;dessiner(true)}},String(i+1),t?h("b",{},t<60?t+"m":(t/60).toLocaleString("fr-FR",{maximumFractionDigits:1})+"h"):null)})),
+    jourSel?h("div",{class:"groupe"},h("h2",{},dateJour(jourSel).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"}).replace(/^./,c=>c.toUpperCase())),h("span",{class:"info"},(S.flou[jourSel]?"≈ ":"")+heures(totJour(jourSel)))):null,
+    jourSel&&S.flou[jourSel]?h("p",{class:"sous"},"Steam n’a pas été lu pendant plus d’un jour : une partie de ce temps vient peut-être des jours d’avant."):null,
+    jourSel?h("ul",{},liste.map(([g,x])=>h("li",{},h("button",{class:"jeu",style:"--l:"+Math.round(100*x/liste[0][1])+"%",onclick:()=>fiche(g.id)},image(g),h("span",{class:"nom"},g.name),h("span",{class:"tps num"},court(x)))))):null,
+    h("p",{class:"sous",style:"margin-top:20px"},depuis+(ks.length?"":" Tes heures apparaîtront ici après ta prochaine partie."))];
+}
+
 /* ---------- onglet Succes ---------- */
-const perdus=()=>jeux().filter(g=>g.perdu&&!g.perdu.vu);
+const perdus=()=>visibles().filter(g=>g.perdu&&!g.perdu.vu);
 let voirReste=false;
 function ligneS(g){
   const reste=g.ach.t-g.ach.n;
@@ -432,11 +519,12 @@ function ligneS(g){
     h("span",{class:"tps num"},String(reste),h("small",{},reste>1?"restants":"restant"))));
 }
 function vSucces(){
-  const l=jeux().filter(g=>g.ach&&g.ach.n>0&&g.ach.n<g.ach.t&&!(g.perdu&&!g.perdu.vu)&&statut(g)!=="abandon").sort((a,b)=>(a.ach.t-a.ach.n)-(b.ach.t-b.ach.n)||b.ach.n/b.ach.t-a.ach.n/a.ach.t);
+  const l=visibles().filter(g=>g.ach&&g.ach.n>0&&g.ach.n<g.ach.t&&!(g.perdu&&!g.perdu.vu)&&statut(g)!=="abandon").sort((a,b)=>(a.ach.t-a.ach.n)-(b.ach.t-b.ach.n)||b.ach.n/b.ach.t-a.ach.n/a.ach.t);
   const pres=g=>g.ach.n/g.ach.t>=.8||(g.ach.t-g.ach.n<=5&&g.ach.n/g.ach.t>=.5),a=l.filter(pres),b=l.filter(g=>!pres(g)),pe=perdus();
   return[h("h1",{},"Succès"),
+    S.cfg.sid&&!Native.notifs()?h("div",{class:"boite",style:"margin-top:16px"},h("p",{},"Reçois une notification quand un 100 % est perdu, même application fermée."),h("button",{class:"btn",onclick:()=>{const d=!!S.demande;S.demande=1;save();Native.demanderNotifs(d)}},"Activer les notifications")):null,
     h("h2",{},"100 % perdus"),
-    pe.length?h("ul",{},pe.sort((a,b)=>b.perdu.le-a.perdu.le).map(ligneS)):h("p",{},"Aucun. Chaque jour où tu ouvres l’application, tes jeux à 100 % sont contrôlés. Si l’un d’eux reçoit de nouveaux succès, il s’affiche ici."),
+    pe.length?h("ul",{},pe.sort((a,b)=>b.perdu.le-a.perdu.le).map(ligneS)):h("p",{},"Aucun. Tes jeux à 100 % sont contrôlés une fois par jour. Si l’un d’eux reçoit de nouveaux succès, il s’affiche ici."),
     h("h2",{},"Presque finis"),
     a.length?h("ul",{},a.map(ligneS)):h("p",{},"Aucun jeu proche des 100 % pour l’instant."),
     b.length?h("h2",{},"Encore loin"):null,
@@ -521,6 +609,11 @@ function vReglages(){
       }catch(x){S.cfg=ancien;err.textContent=x.message;err.hidden=false;b.disabled=false}}},
       h("label",{for:"cle"},"Clé Steam"),cle,h("label",{for:"pr"},"Adresse du profil"),pr,err,h("div",{class:"actions"},b)),
     h("p",{style:"margin-top:14px"},"Ta clé reste sur ce téléphone. Elle n’est envoyée qu’à Steam et ne figure pas dans les sauvegardes."),
+    c.sid?h("h2",{},"Lecture en arrière-plan"):null,
+    c.sid?h("p",{},(S.fond?"Dernière lecture le "+new Date(S.fond).toLocaleString("fr-FR",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+". ":"Pas encore de lecture. La première peut prendre quelques heures. ")+"Si la date ne bouge plus, autorise l’activité en arrière-plan et le démarrage automatique pour cette application dans les réglages du téléphone."):null,
+    h("h2",{},"Version"),
+    h("p",{},"Tu utilises la version "+(Native.version()||"inconnue")+"."),
+    h("div",{class:"actions",style:"margin-top:12px"},h("button",{class:"btn2",onclick:()=>chercherMaj(true)},"Chercher une mise à jour")),
     h("h2",{},"Sauvegarde"),
     h("p",{},"Désinstaller l’application efface ton carnet. Garde une copie de temps en temps."),
     h("div",{class:"actions",style:"margin-top:12px"},
@@ -528,12 +621,13 @@ function vReglages(){
       h("button",{class:"btn2",onclick:()=>Native.importFile()},"Restaurer")),
     ...(Object.values(S.games).some(masque)?[h("h2",{},"Jeux masqués"),h("p",{style:"margin-bottom:10px"},"Les démos arrivent ici toutes seules. Ouvre une fiche pour réafficher un jeu."),h("ul",{},Object.values(S.games).filter(masque).map(g=>ligne(g)))]:[]),
     h("h2",{},"Comment les années sont calculées"),
-    h("p",{},"Steam donne la date de chaque succès, mais seulement un temps de jeu total. Pour un jeu joué sur plusieurs années, le carnet partage donc le temps selon les succès débloqués chaque année. Le signe ≈ l’indique. Ensuite, chaque synchronisation ajoute le temps réellement joué depuis la précédente. Tu peux tout corriger dans la fiche d’un jeu.")];
+    h("p",{},"Steam donne la date de chaque succès, mais seulement un temps de jeu total. Pour un jeu joué sur plusieurs années, le carnet partage donc le temps selon les succès débloqués chaque année. Le signe ≈ l’indique. Depuis le "+jour(S.depuis/1000)+", il lit ton compteur plusieurs fois par jour : ces heures-là sont réelles. Tu peux tout corriger dans la fiche d’un jeu.")];
 }
 window.__import=t=>{
   try{
     if(enSync)throw 0;
     const d=JSON.parse(t);if(d.v!==1||!d.games||typeof d.games!=="object")throw 0;
+    for(const [k,j] of Object.entries(d.jours||{}))if(!/^\d{4}-\d\d-\d\d$/.test(k)||Object.values(j).some(x=>typeof x!=="number"))throw 0;
     const games={};
     for(const [id,g] of Object.entries(d.games)){
       if(!/^[sm]\d+$/.test(id)||typeof g.name!=="string"||!g.h||typeof g.h!=="object")throw 0;
@@ -541,9 +635,43 @@ window.__import=t=>{
       if(g.ach&&(!g.ach.y||!g.ach.ly))throw 0;
       games[id]={...g,id};
     }
-    S={...vide(),games,goty:d.goty||{},sync:d.sync||0,cfg:{sid:d.cfg&&d.cfg.sid,...S.cfg}};illisible=false;ecrire();aller("journal");toast("Carnet restauré");
+    S={...vide(),games,goty:d.goty||{},jours:d.jours||{},flou:d.flou||{},depuis:d.depuis||Date.now(),lu:d.lu||0,sync:d.sync||0,cfg:{sid:d.cfg&&d.cfg.sid,...S.cfg}};illisible=false;ecrire();aller("journal");toast("Carnet restauré");
   }catch(e){toast(enSync?"Attends la fin de la synchronisation.":"Ce fichier n’est pas une sauvegarde du carnet.")}
 };
+
+/* ---------- DLC ---------- */
+function zoneDlc(g){
+  const p=parent(g),k=dlcs(g),lien=x=>h("button",{class:"btn2",onclick:()=>fiche(x.id)},x.name);
+  if(p)return[h("h2",{},"DLC"),h("p",{},"Rangé sous ce jeu. Ses heures s’y ajoutent dans le journal."),h("div",{class:"actions",style:"margin-top:10px"},lien(p),
+    h("button",{class:"btn2",onclick:()=>{g.dlcDe=null;save();fiche(g.id);toast("Le jeu est de nouveau seul")}},"Détacher"))];
+  if(k.length)return[h("h2",{},"DLC"),h("div",{class:"ligne"},h("span",{},"Avec les DLC"),h("strong",{},heures(mt2(g,k)))),...k.map(x=>h("div",{class:"ligne",style:"align-items:center"},lien(x),h("span",{},heures(x.min||0))))];
+  if(!g.app)return[];
+  const z=h("div",{});
+  const choisir=()=>{
+    const res=h("div",{class:"choix",style:"margin-top:10px"}),cand=visibles().filter(x=>x!==g&&!parent(x)&&x.min);
+    const pr=series([...cand,g]).find(s=>s.l.includes(g)).l.filter(x=>x!==g);
+    const montrer=t=>res.replaceChildren(...(t?cand.filter(x=>sansAcc(x.name).includes(t)):pr).slice(0,8).map(x=>h("button",{class:"btn2",onclick:()=>{g.dlcDe=x.id;save();fiche(g.id);toast("Rangé sous "+x.name)}},x.name)));
+    z.replaceChildren(h("label",{for:"base"},"Jeu de base"),h("input",{id:"base",type:"search",placeholder:"Nom du jeu",oninput:e=>montrer(sansAcc(e.target.value.trim()))}),res);montrer("");
+  };
+  z.append(h("div",{class:"actions"},h("button",{class:"btn2",onclick:choisir},"C’est un DLC d’un autre jeu")));
+  return[z];
+}
+const mt2=(g,k)=>k.reduce((a,x)=>a+(x.min||0),g.min||0);
+
+/* ---------- mises a jour ---------- */
+const DEPOT="Raidiau/carnet-de-jeux";let nouvelle=null;
+const num=v=>+((/^v?1\.0\.(\d+)$/.exec(v)||[])[1]||0);
+async function chercherMaj(dire){
+  if(!dire&&Date.now()-(S.majLe||0)<12*36e5&&!S.maj)return;
+  const r=Date.now()-(S.majLe||0)<12*36e5&&!dire?null:await get("https://api.github.com/repos/"+DEPOT+"/releases/latest");
+  if(r){
+    if(r.status!==200||!r.j){if(dire)toast(r.status===404?"Aucune version publique trouvée. Le dépôt est peut-être encore privé.":"GitHub ne répond pas. Réessaie plus tard.");return}
+    const f=(r.j.assets||[]).find(a=>/\.apk$/.test(a.name));
+    S.majLe=Date.now();S.maj=f&&f.browser_download_url.startsWith("https://github.com/"+DEPOT+"/")?{v:r.j.tag_name,u:f.browser_download_url}:null;save();
+  }
+  nouvelle=S.maj&&num(S.maj.v)>num(Native.version())?S.maj:null;
+  if(nouvelle&&dire)aller("journal");else if(nouvelle&&onglet==="journal")dessiner(true);else if(dire)toast("Tu as la dernière version");
+}
 
 /* ---------- fiche d'un jeu ---------- */
 function fiche(id,edition){
@@ -590,6 +718,7 @@ function fiche(id,edition){
     g.ach&&g.ach.n<g.ach.t&&[h("h2",{},"Succès manquants"),zs],
     h("label",{for:"note",style:"margin-top:28px"},"Ton avis"),
     h("textarea",{id:"note",value:g.note||"",placeholder:"Ce que tu en as pensé, pourquoi tu l’as lâché…",oninput:e=>{g.note=e.target.value;save()}}),
+    ...zoneDlc(g),
     h("label",{for:"serie"},"Série"),
     h("input",{id:"serie",value:g.serie||"",placeholder:"Automatique",oninput:e=>{g.serie=e.target.value.trim()||null;save()}}),
     h("div",{class:"actions"},
@@ -597,7 +726,7 @@ function fiche(id,edition){
       g.app&&h("button",{class:"btn2",onclick:()=>Native.open("https://store.steampowered.com/app/"+g.app+"/")},"Voir sur Steam"),
       auto?h("button",{class:"btn2",onclick:()=>{g.hide=!masque(g);save();toast(g.hide?"Masqué. Tu le retrouves dans Réglages.":"Le jeu est de nouveau visible");fermer()}},masque(g)?"Réafficher":"Masquer")
         :h("button",{class:"btn2",onclick:e=>{const b=e.target;if(!b.dataset.ok){b.dataset.ok=1;b.textContent="Confirmer la suppression";return}
-          delete S.games[id];for(const y in S.goty)if(S.goty[y]===id)delete S.goty[y];save();fermer()}},"Supprimer"))));
+          delete S.games[id];for(const x of Object.values(S.games))if(x.dlcDe===id)x.dlcDe=null;for(const y in S.goty)if(S.goty[y]===id)delete S.goty[y];save();fermer()}},"Supprimer"))));
   f.hidden=false;f.scrollTop=0;if(g.ach&&g.ach.n<g.ach.t)manquants(g,zs);
 }
 function fermer(){$("#fiche").hidden=true;ouvert=null;dessiner(true)}
@@ -606,14 +735,20 @@ function fermer(){$("#fiche").hidden=true;ouvert=null;dessiner(true)}
 function etatSync(){
   const v=$("#vue");let e=$("#etat");
   if(onglet!=="journal"){e&&e.remove();return}
-  const n=enSync?h("div",{class:"etat",id:"etat"},h("span",{},prog[1]?"Lecture des succès : "+prog[0]+" sur "+prog[1]:"Connexion à Steam…"),prog[1]?h("progress",{value:prog[0],max:prog[1],"aria-label":"Avancement"}):null)
-    :errSync||illisible?h("div",{class:"etat",id:"etat"},h("span",{},illisible?"Ton carnet n’a pas pu être lu. Restaure une sauvegarde depuis Réglages.":errSync),S.cfg.key&&!illisible?h("button",{class:"btn2",onclick:sync},"Réessayer"):null)
-    :S.sync?h("div",{class:"etat ok",id:"etat"},h("span",{},"Steam lu le "+new Date(S.sync).toLocaleString("fr-FR",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(S.refus?". Steam refuse les succès de "+pl(S.refus,"jeu","jeux")+".":"")),h("button",{class:"btn2",onclick:sync},"Actualiser")):null;
-  if(e)n?e.replaceWith(n):e.remove();else if(n)v.prepend(n);
+  const reg=h("button",{class:"btn2",onclick:()=>aller("reglages")},"Réglages"),b=(cl,t,...x)=>h("div",{class:"etat"+cl},h("span",{},t),...x);
+  const n=h("div",{id:"etat"},
+    nouvelle&&!enSync?b("","La version "+nouvelle.v.replace(/^v/,"")+" est prête.",h("button",{class:"btn",style:"min-height:44px",onclick:()=>Native.open(nouvelle.u)},"Télécharger")):null,
+    enSync?b("",prog[1]?"Lecture des succès : "+prog[0]+" sur "+prog[1]:"Connexion à Steam…",prog[1]?h("progress",{value:prog[0],max:prog[1],"aria-label":"Avancement"}):null)
+    :illisible?b("","Ton carnet n’a pas pu être lu. Restaure une sauvegarde.",reg)
+    :errSync?b("",errSync,h("div",{style:"display:grid;gap:8px"},h("button",{class:"btn2",onclick:sync},"Réessayer"),reg))
+    :S.sync?b(" ok","Lu le "+new Date(S.lu||S.sync).toLocaleString("fr-FR",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})+(S.refus?". "+pl(S.refus,"jeu refusé","jeux refusés")+" par Steam.":""),h("div",{style:"display:flex;gap:8px"},h("button",{class:"btn2",onclick:sync},"Actualiser"),reg))
+    :b(" ok","Steam n’est pas connecté",reg));
+  if(e)e.replaceWith(n);else v.prepend(n);
 }
 function dessiner(garder){
+  indexer();
   const v=$("#vue"),y=v.scrollTop,bande=$(".annees"),x=bande?bande.scrollLeft:0;
-  v.replaceChildren(...({journal:vJournal,backlog:vBacklog,succes:vSucces,ajouter:vAjouter,reglages:vReglages})[onglet]().filter(Boolean));
+  v.replaceChildren(...({journal:vJournal,jours:vJours,backlog:vBacklog,succes:vSucces,ajouter:vAjouter,reglages:vReglages})[onglet]().filter(Boolean));
   $("#nav").replaceChildren(...Object.entries(ONGLETS).map(([k,n])=>h("button",{"aria-current":k===onglet?"page":null,onclick:()=>aller(k)},n,k==="succes"&&perdus().length?h("span",{class:"pastille","aria-label":pl(perdus().length,"100 % perdu","100 % perdus")},String(perdus().length)):null)));
   etatSync();if(onglet==="ajouter")zoneRes();if(onglet==="journal")liste();
   v.scrollTop=garder?y:0;if($(".annees"))$(".annees").scrollLeft=x;
@@ -621,7 +756,14 @@ function dessiner(garder){
 }
 function aller(o){onglet=o;$("#fiche").hidden=true;ouvert=null;dessiner()}
 window.__back=()=>{if(ouvert){fermer();return true}if(onglet!=="journal"){aller("journal");return true}return false};
-window.__resume=()=>{if(S.cfg.key&&!illisible&&Date.now()-S.sync>6*36e5)sync()};
+window.__resume=()=>{
+  const o=Native.onglet();if(o in ONGLETS)onglet=o;
+  if(illisible)return;
+  relever();
+  if(o||(!ouvert&&onglet!=="reglages"&&onglet!=="ajouter")){if(o)$("#fiche").hidden=true,ouvert=null;dessiner(!o)}
+  if(S.cfg.key&&!enSync&&(Date.now()-S.sync>6*36e5||Object.values(S.games).some(g=>g.relire)))sync();
+  chercherMaj();
+};
 if(!S.cfg.sid&&!Object.keys(S.games).length&&!illisible)onglet="reglages";
 dessiner();window.__resume();
 </script>

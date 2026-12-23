@@ -1,21 +1,40 @@
 # Carnet de jeux
 
-Application Android personnelle : ton historique Steam rangé par année, avec le temps de jeu, les 100 % et ton backlog.
+Application Android qui range ton historique Steam par année : temps de jeu, 100 %, backlog et heures jour par jour.
 
-## Obtenir l'APK
+## Ce qu'elle fait
 
-1. Crée un dépôt GitHub **privé**.
-2. Dans `Settings > Secrets and variables > Actions`, crée le secret `CLE_SIGNATURE` et colle dedans tout le contenu de `cle-de-signature.txt`.
-3. Envoie le contenu de ce dossier dans le dépôt (branche `main`), y compris le dossier `.github`.
-4. L'onglet `Actions` compile l'application. L'APK apparaît ensuite dans `Releases`.
-5. Ouvre la page `Releases` sur ton téléphone, télécharge `carnet-de-jeux.apk` et installe-le.
+- **Journal** : tes jeux par année, avec les heures, les 100 %, les séries, les succès par mois et un bilan en image à partager.
+- **Jours** : le temps joué chaque jour, relevé depuis l'installation.
+- **Succès** : les jeux presque finis, les succès manquants avec leur rareté, et une notification quand un jeu à 100 % reçoit de nouveaux succès.
+- **Backlog** : en cours, à faire, jamais lancés.
+- **Ajouter** : le catalogue Steam, ou un ajout à la main pour les autres jeux.
 
-Garde une copie de `cle-de-signature.txt`. Sans elle, une mise à jour oblige à désinstaller, donc à perdre le carnet s'il n'a pas été exporté. Ne mets jamais ce fichier dans le dépôt.
+## Installer
 
-## Organisation
+1. Ouvre la page [Releases](../../releases/latest) sur un téléphone Android 8 ou plus récent.
+2. Télécharge `carnet-de-jeux.apk` et ouvre-le. Android demande d'autoriser l'installation.
+3. Dans l'application, connecte Steam avec ta propre [clé Steam](https://steamcommunity.com/dev/apikey). Les « Détails des jeux » de ton profil doivent être publics.
 
-- `app/src/main/assets/index.html` : toute l'application (écrans, calculs, synchronisation).
-- `app/src/main/java/fr/carnetdejeux/MainActivity.java` : la coquille Android (réseau, stockage, partage).
-- `.github/workflows/apk.yml` : la compilation.
+## Tes données
+
+Le carnet et la clé Steam restent sur le téléphone. La clé n'est envoyée qu'à Steam et ne figure pas dans les exports. L'application contacte aussi GitHub pour savoir si une nouvelle version existe.
+
+## Comment les heures sont calculées
+
+Steam donne la date de chaque succès, mais seulement un temps de jeu total. Pour le passé, le temps d'un jeu joué sur plusieurs années est donc réparti selon les succès débloqués chaque année (signe ≈). Après l'installation, l'application relève le compteur plusieurs fois par jour : ces heures sont réelles.
+
+## Compiler
+
+Chaque envoi sur `main` lance `.github/workflows/apk.yml`, qui compile l'APK et le publie dans les Releases. Il faut un secret `CLE_SIGNATURE` au format `motdepasse:keystore-en-base64`, avec une clé nommée `carnet`.
+
+- `app/src/main/assets/index.html` : les écrans et les calculs.
+- `app/src/main/java/fr/carnetdejeux/` : la partie Android (réseau, stockage, lecture en arrière-plan, notifications).
+
+La vérification des mises à jour pointe vers ce dépôt (constante `DEPOT` dans `index.html`).
+
+## Licence
+
+La police Bricolage Grotesque est sous licence SIL OFL 1.1, voir `LICENCE-POLICE.txt`. Cette licence ne couvre que la police.
 
 Application non officielle, sans lien avec Valve.

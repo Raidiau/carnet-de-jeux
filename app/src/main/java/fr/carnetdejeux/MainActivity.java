@@ -1,12 +1,15 @@
 package fr.carnetdejeux;
 
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.AtomicFile;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
@@ -16,14 +19,11 @@ import android.webkit.WebViewClient;
 
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,11 +37,14 @@ public class MainActivity extends Activity {
     private WebView web;
     private AtomicFile store;
     private byte[] pendingExport;
+    private volatile String onglet = "";
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         store = new AtomicFile(new File(getFilesDir(), "carnet.json"));
+        lireIntention(getIntent());
+        Veille.programmer(this);
         web = new WebView(this);
         web.setBackgroundColor(0xFF17212B);
         web.getSettings().setJavaScriptEnabled(true);
@@ -54,6 +57,20 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "Native");
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
+    }
+
+    private void lireIntention(Intent i) {
+        String o = i == null ? null : i.getStringExtra("onglet");
+        if (o != null) {
+            onglet = o;
+            i.removeExtra("onglet");
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        lireIntention(i);
     }
 
     @Override
@@ -82,14 +99,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    private static byte[] readAll(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[16384];
-        int n;
-        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        return out.toByteArray();
-    }
-
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
@@ -104,7 +113,7 @@ public class MainActivity extends Activity {
                 js("__toast('Sauvegarde enregistr\\u00e9e')");
             } else if (request == IMPORT) {
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
-                    String text = new String(readAll(in), StandardCharsets.UTF_8);
+                    String text = new String(Net.readAll(in), StandardCharsets.UTF_8);
                     js("__import(" + JSONObject.quote(text) + ")");
                 }
             }
@@ -141,34 +150,54 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void get(int id, String address) {
             pool.execute(() -> {
-                int status = 0;
-                String body = "";
-                HttpURLConnection c = null;
-                try {
-                    URL url = new URL(address);
-                    String host = url.getHost();
-                    if (!"https".equals(url.getProtocol())
-                            || !(host.equals("api.steampowered.com") || host.equals("store.steampowered.com"))) {
-                        throw new IOException("adresse refusee");
-                    }
-                    c = (HttpURLConnection) url.openConnection();
-                    c.setInstanceFollowRedirects(false);
-                    c.setConnectTimeout(15000);
-                    c.setReadTimeout(30000);
-                    status = c.getResponseCode();
-                    InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
-                    if (in != null) {
-                        try (InputStream s = in) {
-                            body = new String(readAll(s), StandardCharsets.UTF_8);
-                        }
-                    }
-                } catch (IOException | RuntimeException e) {
-                    status = 0;
-                    body = "";
-                } finally {
-                    if (c != null) c.disconnect();
+                Net.Reponse r = Net.get(address);
+                js("__reply(" + id + "," + r.code + "," + JSONObject.quote(r.corps) + ")");
+            });
+        }
+
+        /** Onglet demande par une notification, ou vide. */
+        @JavascriptInterface
+        public String onglet() {
+            String o = onglet;
+            onglet = "";
+            return o;
+        }
+
+        @JavascriptInterface
+        public String releves() {
+            return Veille.releves(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void vider(double t) {
+            Veille.vider(MainActivity.this, (long) t);
+        }
+
+        @JavascriptInterface
+        public String version() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (PackageManager.NameNotFoundException e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean notifs() {
+            return getSystemService(NotificationManager.class).areNotificationsEnabled();
+        }
+
+        /** Demande l'autorisation. Si Android ne la propose plus, ouvre les reglages de l'application. */
+        @JavascriptInterface
+        public void demanderNotifs(boolean deja) {
+            runOnUiThread(() -> {
+                String p = "android.permission.POST_NOTIFICATIONS";
+                if (Build.VERSION.SDK_INT >= 33 && (!deja || shouldShowRequestPermissionRationale(p))) {
+                    requestPermissions(new String[]{p}, 3);
+                } else {
+                    startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
                 }
-                js("__reply(" + id + "," + status + "," + JSONObject.quote(body) + ")");
             });
         }
 
